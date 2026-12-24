@@ -7,15 +7,17 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
-html,body,#mapa{margin:0;height:100%;background:#1b1035;font-family:system-ui,sans-serif;color:#fff}
+html,body{margin:0;min-height:100vh;background:#1b1035;font-family:system-ui,sans-serif;color:#fff}
+#mapa{position:fixed!important;top:0;left:0;width:100vw;height:100vh}
 .caixa{position:fixed;left:10px;right:10px;z-index:2;background:#1b1035ee;border:2px solid #ff3d9a;border-radius:14px;padding:8px}
 #topo{top:calc(10px + env(safe-area-inset-top))}
 #baixo{bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 form{display:flex;gap:8px}
 input{flex:1;min-width:0;font-size:18px;padding:12px;border:0;border-radius:8px}
+#baixo button{flex:1}
 button{font-size:16px;font-weight:700;padding:12px;border:0;border-radius:8px;background:#ff3d9a;color:#fff}
 #lista button{display:block;width:100%;margin-top:6px;background:#3a2670;text-align:left}
-#info{flex:1;font-size:18px;font-weight:700}
+#info{flex-basis:100%;font-size:18px;font-weight:700}
 .seta{width:44px;height:44px;background:#fff;clip-path:polygon(50% 0,92% 100%,50% 76%,8% 100%)}
 </style></head><body>
 <div id="mapa"></div>
@@ -34,16 +36,23 @@ map.on('load',()=>{
     const s=l['source-layer'];
     if(l.type==='background') map.setPaintProperty(l.id,'background-color','#24164a');
     else if(l.type==='fill'&&s==='water') map.setPaintProperty(l.id,'fill-color','#17b8c4');
-    else if(l.type==='line'&&s==='transportation') map.setPaintProperty(l.id,'line-color','#b9a6e8');
+    else if(l.type==='fill'&&s==='building') map.setPaintProperty(l.id,'fill-color','#35256a');
+    else if(l.type==='line'&&s==='transportation') map.setPaintProperty(l.id,'line-color',['match',['get','class'],['motorway','trunk','primary'],'#c9b4ff',['secondary','tertiary'],'#8f78cc','#584592']);
   }
   for(const l of map.getStyle().layers){
     if(l.type==='symbol'&&JSON.stringify(map.getLayoutProperty(l.id,'text-field')||'').includes('name'))
       map.setLayoutProperty(l.id,'text-field',['coalesce',['get','name:pt'],['get','name']]);
+    else continue;
+    map.setPaintProperty(l.id,'text-color','#ffffff');
+    map.setPaintProperty(l.id,'text-halo-color','#12092b');
+    map.setPaintProperty(l.id,'text-halo-width',2);
+    map.setLayoutProperty(l.id,'text-size',15);
   }
   map.addSource('rota',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
   map.addLayer({id:'rota',type:'line',source:'rota',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ff3d9a','line-width':8}});
   desenhar();
 });
+addEventListener('load',()=>map.resize());
 map.on('dragstart',()=>seguir=false);
 
 function desenhar(){const s=map.getSource('rota');if(s&&rota)s.setData({type:'Feature',geometry:rota})}
@@ -70,7 +79,7 @@ $('busca').onsubmit=async e=>{
     for(const a of r){const b=document.createElement('button');b.textContent=a.display_name;b.onclick=()=>ir([+a.lon,+a.lat]);$('lista').append(b)}
   }catch{info('Busca falhou. Confira a internet.')}
 };
-$('salvar').onclick=()=>{try{localStorage.setItem('favorito',JSON.stringify(destino));info('Favorito salvo')}catch{info('Não deu pra salvar')}};
+$('salvar').onclick=()=>{try{localStorage.setItem('favorito',JSON.stringify(destino));info('Favorito salvo');$('salvar').hidden=true}catch{info('Não deu pra salvar')}};
 $('casa').onclick=()=>{let f;try{f=JSON.parse(localStorage.getItem('favorito'))}catch{}f?ir(f):info('Busque um endereço e toque em Salvar favorito')};
 $('centro').onclick=()=>{seguir=true;eu&&map.easeTo({center:eu,zoom:16})};
 
