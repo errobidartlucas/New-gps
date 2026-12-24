@@ -30,12 +30,15 @@ const map=new maplibregl.Map({container:'mapa',style:'https://tiles.openfreemap.
 let eu,destino,rota,seguir=true,ultimoCalculo=0,rumo=null,fora=0;
 function distRota(){
   const k=111320,kx=k*Math.cos(eu[1]*Math.PI/180),c=rota.coordinates.map(q=>[(q[0]-eu[0])*kx,(q[1]-eu[1])*k]);
-  let m=Infinity;
-  for(let i=1;i<c.length;i++){
+  let m=Infinity,n=1,p=null,andado=0;
+  for(let i=1;i<c.length&&andado<400;i++){
     const [ax,ay]=c[i-1],dx=c[i][0]-ax,dy=c[i][1]-ay;
     const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
-    m=Math.min(m,Math.hypot(ax+t*dx,ay+t*dy));
+    const d=Math.hypot(ax+t*dx,ay+t*dy);
+    if(d<m){m=d;n=i;p=[eu[0]+(ax+t*dx)/kx,eu[1]+(ay+t*dy)/k]}
+    andado+=Math.hypot(dx,dy);
   }
+  if(p&&m<=25){rota={type:'LineString',coordinates:[p,...rota.coordinates.slice(n)]};desenhar()}
   return m;
 }
 const marca=new maplibregl.Marker({element:Object.assign(document.createElement('div'),{className:'seta'}),rotationAlignment:'map'});
