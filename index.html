@@ -1,0 +1,89 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1b1035"><title>Meu GPS</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+html,body,#mapa{margin:0;height:100%;background:#1b1035;font-family:system-ui,sans-serif;color:#fff}
+.caixa{position:fixed;left:10px;right:10px;z-index:2;background:#1b1035ee;border:2px solid #ff3d9a;border-radius:14px;padding:8px}
+#topo{top:calc(10px + env(safe-area-inset-top))}
+#baixo{bottom:calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+form{display:flex;gap:8px}
+input{flex:1;min-width:0;font-size:18px;padding:12px;border:0;border-radius:8px}
+button{font-size:16px;font-weight:700;padding:12px;border:0;border-radius:8px;background:#ff3d9a;color:#fff}
+#lista button{display:block;width:100%;margin-top:6px;background:#3a2670;text-align:left}
+#info{flex:1;font-size:18px;font-weight:700}
+.seta{width:44px;height:44px;background:#fff;clip-path:polygon(50% 0,92% 100%,50% 76%,8% 100%)}
+</style></head><body>
+<div id="mapa"></div>
+<div id="topo" class="caixa"><form id="busca"><input id="q" placeholder="Pra onde?" enterkeyhint="search"><button>Buscar</button></form><div id="lista"></div></div>
+<div id="baixo" class="caixa"><div id="info">Procurando o GPS…</div>
+<button id="centro">Centralizar</button><button id="casa">Favorito</button><button id="salvar" hidden>Salvar favorito</button></div>
+<script>
+const $=id=>document.getElementById(id), info=t=>$('info').textContent=t;
+const map=new maplibregl.Map({container:'mapa',style:'https://tiles.openfreemap.org/styles/dark',center:[-47.9,-15.8],zoom:4,pitch:45});
+let eu,destino,rota,seguir=true,ultimoCalculo=0;
+const marca=new maplibregl.Marker({element:Object.assign(document.createElement('div'),{className:'seta'}),rotationAlignment:'map'});
+const fim=new maplibregl.Marker({color:'#ffd23f'});
+
+map.on('load',()=>{
+  for(const l of map.getStyle().layers){
+    const s=l['source-layer'];
+    if(l.type==='background') map.setPaintProperty(l.id,'background-color','#24164a');
+    else if(l.type==='fill'&&s==='water') map.setPaintProperty(l.id,'fill-color','#17b8c4');
+    else if(l.type==='line'&&s==='transportation') map.setPaintProperty(l.id,'line-color','#b9a6e8');
+  }
+  for(const l of map.getStyle().layers){
+    if(l.type==='symbol'&&JSON.stringify(map.getLayoutProperty(l.id,'text-field')||'').includes('name'))
+      map.setLayoutProperty(l.id,'text-field',['coalesce',['get','name:pt'],['get','name']]);
+  }
+  map.addSource('rota',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+  map.addLayer({id:'rota',type:'line',source:'rota',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#ff3d9a','line-width':8}});
+  desenhar();
+});
+map.on('dragstart',()=>seguir=false);
+
+function desenhar(){const s=map.getSource('rota');if(s&&rota)s.setData({type:'Feature',geometry:rota})}
+
+async function tracar(){
+  if(!destino)return;
+  if(!eu)return info('Esperando o GPS para traçar');
+  ultimoCalculo=Date.now();
+  try{
+    const r=await(await fetch(`https://router.project-osrm.org/route/v1/driving/${eu};${destino}?overview=full&geometries=geojson`)).json();
+    const x=r.routes[0];rota=x.geometry;desenhar();
+    info(`${(x.distance/1000).toFixed(1)} km, ${Math.ceil(x.duration/60)} min sem trânsito`);
+  }catch{info('Não consegui traçar. Tente de novo.')}
+}
+function ir(p){destino=p;fim.setLngLat(p).addTo(map);$('lista').innerHTML='';$('salvar').hidden=false;seguir=true;tracar()}
+
+$('busca').onsubmit=async e=>{
+  e.preventDefault();const q=$('q').value.trim();if(!q)return;$('q').blur();
+  const perto=eu?`&viewbox=${eu[0]-.5},${eu[1]+.5},${eu[0]+.5},${eu[1]-.5}`:'';
+  try{
+    const r=await(await fetch(`https://nominatim.openstreetmap.org/search?accept-language=pt-BR&format=json&limit=4&countrycodes=br${perto}&q=${encodeURIComponent(q)}`)).json();
+    $('lista').innerHTML='';
+    if(!r.length)return info('Não achei. Coloque rua, número e cidade.');
+    for(const a of r){const b=document.createElement('button');b.textContent=a.display_name;b.onclick=()=>ir([+a.lon,+a.lat]);$('lista').append(b)}
+  }catch{info('Busca falhou. Confira a internet.')}
+};
+$('salvar').onclick=()=>{try{localStorage.setItem('favorito',JSON.stringify(destino));info('Favorito salvo')}catch{info('Não deu pra salvar')}};
+$('casa').onclick=()=>{let f;try{f=JSON.parse(localStorage.getItem('favorito'))}catch{}f?ir(f):info('Busque um endereço e toque em Salvar favorito')};
+$('centro').onclick=()=>{seguir=true;eu&&map.easeTo({center:eu,zoom:16})};
+
+navigator.geolocation.watchPosition(p=>{
+  const c=p.coords,primeira=!eu;eu=[c.longitude,c.latitude];
+  marca.setLngLat(eu).addTo(map);
+  const anda=c.heading!=null&&c.speed>1;
+  if(anda)marca.setRotation(c.heading);
+  if(seguir)map.easeTo({center:eu,zoom:primeira?16:map.getZoom(),...(anda&&{bearing:c.heading})});
+  if(primeira){info('Pronto. Pra onde?');tracar()}
+  else if(rota&&Date.now()-ultimoCalculo>20000&&Math.min(...rota.coordinates.map(q=>Math.hypot(q[0]-eu[0],q[1]-eu[1])))>.001)tracar();
+},()=>info('Libere a localização para o app'),{enableHighAccuracy:true});
+
+async function acordado(){try{await navigator.wakeLock.request('screen')}catch{}}
+acordado();document.addEventListener('visibilitychange',()=>document.visibilityState==='visible'&&acordado());
+</script></body></html>
