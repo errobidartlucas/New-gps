@@ -96,20 +96,38 @@ $('busca').onsubmit=async e=>{
 };
 $('salvar').onclick=()=>{try{localStorage.setItem('favorito',JSON.stringify(destino));info('Favorito salvo');$('salvar').hidden=true}catch{info('Não deu pra salvar')}};
 $('casa').onclick=()=>{let f;try{f=JSON.parse(localStorage.getItem('favorito'))}catch{}f?ir(f):info('Busque um endereço e toque em Salvar favorito')};
-$('centro').onclick=()=>{seguir=true;eu&&map.easeTo({center:eu,zoom:16})};
+$('centro').onclick=()=>{seguir=true;eu&&map.jumpTo({center:marca.getLngLat(),zoom:16})};
+
+let de,para,inicio,dura=1000,antes=0,tocando=false;
+const cv=map.getCanvasContainer();
+cv.addEventListener('touchstart',()=>tocando=true,{passive:true});
+['touchend','touchcancel'].forEach(n=>cv.addEventListener(n,e=>tocando=e.touches.length>0));
+function quadro(t){
+  requestAnimationFrame(quadro);
+  if(!para||t-inicio>dura+100)return;
+  const f=Math.max(0,Math.min(1,(t-inicio)/dura));
+  const pos=[de.p[0]+(para.p[0]-de.p[0])*f,de.p[1]+(para.p[1]-de.p[1])*f];
+  const giro=de.g+(((para.g-de.g)%360+540)%360-180)*f;
+  marca.setLngLat(pos).setRotation(giro);
+  if(seguir&&!tocando)map.jumpTo({center:pos,bearing:giro});
+}
+requestAnimationFrame(quadro);
 
 navigator.geolocation.watchPosition(p=>{
   const c=p.coords,primeira=!eu;eu=[c.longitude,c.latitude];
-  marca.setLngLat(eu).addTo(map);
   const anda=c.heading!=null&&c.speed>1;
   rumo=anda?Math.round(c.heading)%360:null;
-  if(anda)marca.setRotation(c.heading);
-  if(seguir)map.easeTo({center:eu,zoom:primeira?16:map.getZoom(),...(anda&&{bearing:c.heading})});
   if(primeira){info('Pronto. Pra onde?');tracar()}
   else if(rota){
     fora=distRota()>Math.max(25,Math.min(c.accuracy,40))?fora+1:0;
     if(fora>=2&&Date.now()-ultimoCalculo>4000){fora=0;info('Recalculando…');tracar()}
   }
+  const agora=performance.now();
+  const alvo=rota&&fora===0&&distRota()<=25?rota.coordinates[0]:eu;
+  const giro=anda?c.heading:(para?para.g:0);
+  if(primeira){marca.setLngLat(alvo).addTo(map);map.jumpTo({center:alvo,zoom:16});de=para={p:alvo,g:giro}}
+  else{const l=marca.getLngLat();de={p:[l.lng,l.lat],g:marca.getRotation()};para={p:alvo,g:giro};dura=Math.max(300,Math.min(1500,agora-antes))}
+  inicio=antes=agora;
 },()=>info('Libere a localização para o app'),{enableHighAccuracy:true});
 
 async function acordado(){try{await navigator.wakeLock.request('screen')}catch{}}
