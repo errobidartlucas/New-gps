@@ -40,8 +40,18 @@ button{border-radius:16px;transition:transform .12s}button:active{transform:scal
 #centro{right:10px;width:64px;height:64px;border-radius:50%;padding:0;background:#ff3d9a}
 #aviso{position:fixed;z-index:3;left:50%;transform:translateX(-50%);bottom:calc(180px + env(safe-area-inset-bottom));margin:0;padding:8px 16px;border-radius:20px;background:#1b1035f2;width:max-content;max-width:80vw;text-align:center}
 #aviso:empty{display:none}
+#multi{position:fixed;z-index:1;right:0;top:45%;border-radius:18px 0 0 18px;font-size:24px;padding:14px 12px}
+#lado{position:fixed;z-index:4;top:0;bottom:0;right:0;width:min(88vw,380px);overflow:auto;background:#1b1035;padding:calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));box-shadow:-8px 0 24px #0008}
+#lado h2{margin:4px 0 10px;font-size:20px}#lado textarea{box-sizing:border-box;width:100%;height:30vh;font-size:16px;padding:10px;border:0;border-radius:12px}
+#lado .linha{margin:8px 0}#lado .linha button{flex:1}#prox{width:100%;margin-top:8px}
+.maplibregl-ctrl-top-left{top:env(safe-area-inset-top)}
 </style></head><body>
 <div id="mapa"></div>
+<button id="multi" aria-label="Destinos múltiplos">📍</button>
+<div id="lado" hidden><div class="linha"><h2 style="flex:1">Destinos múltiplos</h2><button id="xlado">✕</button></div>
+<textarea id="varios" placeholder="Um endereço por linha, com número e cidade"></textarea>
+<div class="linha"><button id="perto">Começar pelo mais perto</button><button id="longe">Começar pelo mais distante</button></div>
+<div id="status"></div><div id="paradas"></div><button class="item" id="limpar">Limpar tudo</button></div>
 <div id="curva" class="caixa" hidden><div id="seta"></div><div><div id="falta"></div><div id="rua"></div></div></div>
 <div id="vel"><span id="kmh">0</span><small>km/h</small></div>
 <button id="centro" aria-label="Centralizar no carro" hidden><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5" fill="#fff"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
@@ -49,12 +59,14 @@ button{border-radius:16px;transition:transform .12s}button:active{transform:scal
 <div id="baixo" class="caixa" hidden>
 <div id="inicio"><button id="fechar" aria-label="Fechar"></button><form id="busca"><input id="q" placeholder="Para onde?" enterkeyhint="search"><button>Buscar</button></form>
 <div class="chips" id="chips"></div><div id="lista"></div></div>
-<div id="viagem" class="linha" hidden><button id="outro">Buscar</button><div id="tempo"></div><button id="sair">Sair</button></div>
+<div id="viagem" class="linha" hidden><button id="outro">Buscar</button><div id="tempo"></div><button id="sair">Sair</button></div><button id="prox" hidden>✓ Feito, próximo</button>
 </div>
 <div id="aviso">Procurando o GPS…</div>
 <script>
 const $=id=>document.getElementById(id), info=t=>$('aviso').textContent=t;
-const map=new maplibregl.Map({container:'mapa',style:'https://tiles.openfreemap.org/styles/dark',center:[-47.9,-15.8],zoom:4,pitch:45});
+const map=new maplibregl.Map({container:'mapa',style:'https://tiles.openfreemap.org/styles/dark',center:[-47.9,-15.8],zoom:4,pitch:45,attributionControl:false});
+map.addControl(new maplibregl.AttributionControl({compact:true}),'top-left');
+map.on('load',()=>map.getContainer().querySelector('.maplibregl-compact-show')?.classList.remove('maplibregl-compact-show'));
 let eu,destino,rota,passos,total,tempoTotal,seguir=true,ultimoCalculo=0,rumo=null,fora=0,salvando=null,editando=false,pedido=0;
 function distRota(){
   const k=111320,kx=k*Math.cos(eu[1]*Math.PI/180),c=rota.coordinates.map(q=>[(q[0]-eu[0])*kx,(q[1]-eu[1])*k]);
@@ -160,6 +172,7 @@ function painel(){
 function ir(p){destino=p;rota=null;desenhar();fim.setLngLat(p).addTo(map);seguir=true;info('');fora=0;tela(true);
   $('seta').textContent=$('falta').textContent='';$('tempo').textContent='';$('rua').textContent='Calculando…';tracar()}
 function escolher(nome,p){
+  atual=-1;$('prox').hidden=true;
   if(salvando!==null){
     if(salvando<0){const n=prompt('Nome do favorito',nome.split(',')[0]);if(n)lugares.push({nome:n,p})}
     else lugares[salvando].p=p;
@@ -168,7 +181,7 @@ function escolher(nome,p){
   recentes=[{nome,p},...recentes.filter(r=>r.nome!==nome)].slice(0,4);gravar('recentes',recentes);
   $('q').value='';inicio();ir(p);
 }
-function parar(){pedido++;destino=rota=null;fim.remove();desenhar();info('');tela(false);inicio()}
+function parar(){$('prox').hidden=true;pedido++;destino=rota=null;fim.remove();desenhar();info('');tela(false);inicio()}
 $('sair').onclick=parar;
 $('outro').onclick=()=>{parar();painelBusca(true)};
 $('abrir').onclick=()=>painelBusca(true);
@@ -184,6 +197,50 @@ $('busca').onsubmit=async e=>{
 };
 $('centro').onclick=()=>{seguir=true;$('centro').hidden=true;eu&&map.jumpTo({center:marca.getLngLat(),zoom:16})};
 inicio();tela(false);
+
+let paradas=[],atual=-1,ocupado=false,lote=0;
+function ordenar(origem,lista,longe){
+  const resto=[...lista],ordem=[];let de=origem;
+  while(resto.length){
+    const inverso=longe&&!ordem.length;let k=0;
+    for(let i=1;i<resto.length;i++)if((metros(de,resto[i].p)>metros(de,resto[k].p))===inverso)k=i;
+    const [x]=resto.splice(k,1);ordem.push(x);de=x.p;
+  }
+  return ordem;
+}
+function mostrar(){
+  $('paradas').innerHTML='';
+  paradas.forEach((x,i)=>$('paradas').append(botao((x.feito?'✓ ':(i+1)+'. ')+x.nome+(x.achado?' → '+x.achado:''),'item',()=>seguirPara(i))));
+}
+function seguirPara(i){atual=i;$('lado').hidden=true;ir(paradas[i].p);$('prox').hidden=false}
+async function calcular(longe){
+  if(ocupado)return;
+  if(!eu){$('status').textContent='Esperando o GPS';return}
+  const linhas=$('varios').value.split('\n').map(t=>t.trim()).filter(Boolean).slice(0,60);
+  if(!linhas.length)return;
+  ocupado=true;const n=++lote,achados=[],falhas=[];
+  for(let i=0;i<linhas.length&&n===lote;i++){
+    $('status').textContent=`Procurando ${i+1} de ${linhas.length}…`;
+    try{
+      const r=await(await fetch(`https://nominatim.openstreetmap.org/search?accept-language=pt-BR&format=json&limit=1&countrycodes=br&viewbox=${eu[0]-.3},${eu[1]+.3},${eu[0]+.3},${eu[1]-.3}&q=${encodeURIComponent(linhas[i])}`)).json();
+      r.length?achados.push({nome:linhas[i],achado:r[0].display_name.split(',').slice(0,4).join(','),p:[+r[0].lon,+r[0].lat]}):falhas.push(linhas[i]);
+    }catch{falhas.push(linhas[i])}
+    await new Promise(ok=>setTimeout(ok,1100));
+  }
+  ocupado=false;if(n!==lote)return;
+  paradas=ordenar(eu,achados,longe);atual=-1;mostrar();
+  $('status').textContent=`${achados.length} em ordem. Toque no primeiro pra começar.`+(falhas.length?' Não achei: '+falhas.join(' | '):'');
+}
+$('multi').onclick=()=>$('lado').hidden=false;
+$('xlado').onclick=()=>$('lado').hidden=true;
+$('perto').onclick=()=>calcular(false);
+$('longe').onclick=()=>calcular(true);
+$('limpar').onclick=()=>{lote++;ocupado=false;paradas=[];atual=-1;$('varios').value=$('status').textContent='';$('prox').hidden=true;mostrar()};
+$('prox').onclick=()=>{
+  if(paradas[atual])paradas[atual].feito=true;mostrar();
+  const i=paradas.findIndex(x=>!x.feito);
+  if(i<0){parar();info('Todos os destinos feitos')}else seguirPara(i);
+};
 
 let de,para,t0,dura=1000,antes=0,tocando=false;
 const cv=map.getCanvasContainer();
