@@ -27,7 +27,17 @@ button{font-size:16px;font-weight:700;padding:12px;border:0;border-radius:8px;ba
 <script>
 const $=id=>document.getElementById(id), info=t=>$('info').textContent=t;
 const map=new maplibregl.Map({container:'mapa',style:'https://tiles.openfreemap.org/styles/dark',center:[-47.9,-15.8],zoom:4,pitch:45});
-let eu,destino,rota,seguir=true,ultimoCalculo=0;
+let eu,destino,rota,seguir=true,ultimoCalculo=0,rumo=null,fora=0;
+function distRota(){
+  const k=111320,kx=k*Math.cos(eu[1]*Math.PI/180),c=rota.coordinates.map(q=>[(q[0]-eu[0])*kx,(q[1]-eu[1])*k]);
+  let m=Infinity;
+  for(let i=1;i<c.length;i++){
+    const [ax,ay]=c[i-1],dx=c[i][0]-ax,dy=c[i][1]-ay;
+    const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
+    m=Math.min(m,Math.hypot(ax+t*dx,ay+t*dy));
+  }
+  return m;
+}
 const marca=new maplibregl.Marker({element:Object.assign(document.createElement('div'),{className:'seta'}),rotationAlignment:'map'});
 const fim=new maplibregl.Marker({color:'#ffd23f'});
 
@@ -62,7 +72,9 @@ async function tracar(){
   if(!eu)return info('Esperando o GPS para traçar');
   ultimoCalculo=Date.now();
   try{
-    const r=await(await fetch(`https://router.project-osrm.org/route/v1/driving/${eu};${destino}?overview=full&geometries=geojson`)).json();
+    const url=`https://router.project-osrm.org/route/v1/driving/${eu};${destino}?overview=full&geometries=geojson`;
+    let r=await(await fetch(url+(rumo===null?'':`&bearings=${rumo},60;`))).json();
+    if(!r.routes)r=await(await fetch(url)).json();
     const x=r.routes[0];rota=x.geometry;desenhar();
     info(`${(x.distance/1000).toFixed(1)} km, ${Math.ceil(x.duration/60)} min sem trânsito`);
   }catch{info('Não consegui traçar. Tente de novo.')}
@@ -87,10 +99,14 @@ navigator.geolocation.watchPosition(p=>{
   const c=p.coords,primeira=!eu;eu=[c.longitude,c.latitude];
   marca.setLngLat(eu).addTo(map);
   const anda=c.heading!=null&&c.speed>1;
+  rumo=anda?Math.round(c.heading)%360:null;
   if(anda)marca.setRotation(c.heading);
   if(seguir)map.easeTo({center:eu,zoom:primeira?16:map.getZoom(),...(anda&&{bearing:c.heading})});
   if(primeira){info('Pronto. Pra onde?');tracar()}
-  else if(rota&&Date.now()-ultimoCalculo>20000&&Math.min(...rota.coordinates.map(q=>Math.hypot(q[0]-eu[0],q[1]-eu[1])))>.001)tracar();
+  else if(rota){
+    fora=distRota()>Math.max(25,Math.min(c.accuracy,40))?fora+1:0;
+    if(fora>=2&&Date.now()-ultimoCalculo>4000){fora=0;info('Recalculando…');tracar()}
+  }
 },()=>info('Libere a localização para o app'),{enableHighAccuracy:true});
 
 async function acordado(){try{await navigator.wakeLock.request('screen')}catch{}}
