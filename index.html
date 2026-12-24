@@ -45,11 +45,15 @@ button{border-radius:16px;transition:transform .12s}button:active{transform:scal
 #lado h2{margin:4px 0 10px;font-size:20px}#lado textarea{box-sizing:border-box;width:100%;height:30vh;font-size:16px;padding:10px;border:0;border-radius:12px}
 #lado .linha{margin:8px 0}#lado .linha button{flex:1}#prox{width:100%;margin-top:8px}
 .maplibregl-ctrl-top-left{top:env(safe-area-inset-top)}
+.tag{padding:8px 12px;font-size:15px;background:#fff;color:#1b1035;box-shadow:0 3px 10px #0008}.tag.sel{background:#ff3d9a;color:#fff}
+#previa{bottom:calc(8px + env(safe-area-inset-bottom))}#ptempo{font-size:34px;font-weight:700}#pkm{margin-left:auto;font-size:18px}
+#previa .linha{margin-top:10px}#previa .linha button{flex:1;font-size:19px;padding:16px}#cancelar{background:#3a2670}
+.campo{display:flex;gap:6px;margin-bottom:8px}.campo input{background:#fff}#mais{width:100%;background:#3a2670;font-size:24px}
 </style></head><body>
 <div id="mapa"></div>
 <button id="multi" aria-label="Destinos múltiplos">📍</button>
 <div id="lado" hidden><div class="linha"><h2 style="flex:1">Destinos múltiplos</h2><button id="xlado">✕</button></div>
-<textarea id="varios" placeholder="Um endereço por linha, com número e cidade"></textarea>
+<div id="campos"></div><button id="mais" aria-label="Adicionar endereço">+</button>
 <div class="linha"><button id="perto">Começar pelo mais perto</button><button id="longe">Começar pelo mais distante</button></div>
 <div id="status"></div><div id="paradas"></div><button class="item" id="limpar">Limpar tudo</button></div>
 <div id="curva" class="caixa" hidden><div id="seta"></div><div><div id="falta"></div><div id="rua"></div></div></div>
@@ -61,6 +65,8 @@ button{border-radius:16px;transition:transform .12s}button:active{transform:scal
 <div class="chips" id="chips"></div><div id="lista"></div></div>
 <div id="viagem" class="linha" hidden><button id="outro">Buscar</button><div id="tempo"></div><button id="sair">Sair</button></div><button id="prox" hidden>✓ Feito, próximo</button>
 </div>
+<div id="previa" class="caixa" hidden><div class="linha" style="margin:0"><span id="ptempo"></span><span id="pkm"></span></div><div id="ppor"></div>
+<div class="linha"><button id="cancelar">Cancelar</button><button id="ir">Ir agora</button></div></div>
 <div id="aviso">Procurando o GPS…</div>
 <script>
 const $=id=>document.getElementById(id), info=t=>$('aviso').textContent=t;
@@ -119,11 +125,11 @@ function inicio(){
   $('chips').innerHTML='';
   lugares.forEach((l,i)=>$('chips').append(botao((editando?'✕ ':'')+l.nome,'',()=>{
     if(editando){if(i<2)delete l.p;else lugares.splice(i,1);gravar('lugares',lugares);return inicio()}
-    if(l.p)return ir(l.p);
+    if(l.p)return previa(l.p);
     salvando=i;info('Busque o endereço de '+l.nome);$('q').focus()})));
   $('chips').append(botao('+ Novo','',()=>{salvando=-1;info('Busque o endereço que quer salvar');$('q').focus()}),
     botao(editando?'Pronto':'Editar','',()=>{editando=!editando;inicio()}));
-  for(const r of recentes)$('lista').append(botao(r.nome,'item',()=>ir(r.p)));
+  for(const r of recentes)$('lista').append(botao(r.nome,'item',()=>previa(r.p)));
 }
 function painelBusca(aberto){
   $('baixo').hidden=!aberto;$('abrir').hidden=aberto;$('inicio').hidden=false;$('viagem').hidden=true;
@@ -169,8 +175,49 @@ function painel(){
   $('tempo').innerHTML=`${hora}<small>${Math.ceil(seg/60)} min, ${km(resta)}</small>`;
   if(resta<25)info('Você chegou');
 }
-function ir(p){destino=p;rota=null;desenhar();fim.setLngLat(p).addTo(map);seguir=true;info('');fora=0;tela(true);
+function ir(p){limpaPrevia();destino=p;rota=null;desenhar();fim.setLngLat(p).addTo(map);seguir=true;info('');fora=0;tela(true);
   $('seta').textContent=$('falta').textContent='';$('tempo').textContent='';$('rua').textContent='Calculando…';tracar()}
+let opcoes=[],sel=0,etiquetas=[],alvoPrevia=null,consulta=0;
+function limpaPrevia(){
+  consulta++;alvoPrevia=null;opcoes=[];etiquetas.forEach(m=>m.remove());etiquetas=[];$('previa').hidden=true;
+  const a=map.getSource('alt');if(a)a.setData({type:'FeatureCollection',features:[]});
+}
+function marcar(i){
+  sel=i;const x=opcoes[i];rota=x.geometry;desenhar();
+  map.getSource('alt')?.setData({type:'FeatureCollection',features:opcoes.filter((o,j)=>j!==i).map(o=>({type:'Feature',geometry:o.geometry}))});
+  etiquetas.forEach((m,j)=>m.getElement().className='tag'+(j===i?' sel':''));
+  $('ptempo').textContent=Math.ceil(x.duration/60)+' min';$('pkm').textContent=km(x.distance);
+  $('ppor').textContent=(x.legs[0].summary?'Por '+x.legs[0].summary+'. ':'')+'Tempo sem trânsito.';
+}
+async function previa(p){
+  if(!eu)return info('Esperando o GPS');
+  parar();const n=consulta;seguir=false;alvoPrevia=p;$('abrir').hidden=true;$('vel').hidden=true;info('Calculando rotas…');
+  try{
+    const r=await(await fetch(`https://router.project-osrm.org/route/v1/driving/${eu};${p}?overview=full&geometries=geojson&steps=true&alternatives=true`)).json();
+    if(n!==consulta)return;
+    opcoes=r.routes.slice(0,3);info('');fim.setLngLat(p).addTo(map);
+    if(!map.getSource('alt')){
+      map.addSource('alt',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+      map.addLayer({id:'alt',type:'line',source:'alt',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#f7a8cd','line-width':5,'line-opacity':.7}},'rota');
+    }
+    etiquetas=opcoes.map((o,i)=>{
+      const c=o.geometry.coordinates,el=botao(Math.ceil(o.duration/60)+' min','tag',()=>marcar(i));
+      return new maplibregl.Marker({element:el}).setLngLat(c[Math.floor(c.length*(.35+.15*i))]).addTo(map);
+    });
+    $('previa').hidden=false;marcar(0);
+    const area=new maplibregl.LngLatBounds();opcoes.forEach(o=>o.geometry.coordinates.forEach(c=>area.extend(c)));
+    map.setPadding({top:0,bottom:0,left:0,right:0});
+    map.fitBounds(area,{padding:{top:90,bottom:260,left:40,right:40},bearing:0,pitch:0});
+  }catch{if(n===consulta){parar();info('Não consegui traçar a rota')}}
+}
+function irAgora(){
+  const x=opcoes[sel],p=alvoPrevia;if(!x)return;
+  limpaPrevia();destino=p;rota=x.geometry;passos=x.legs[0].steps;total=x.distance;tempoTotal=x.duration;
+  seguir=true;fora=0;ultimoCalculo=Date.now();tela(true);map.jumpTo({center:eu,zoom:16,pitch:45});desenhar();painel();
+}
+$('ir').onclick=irAgora;
+$('cancelar').onclick=()=>{parar();seguir=true;map.jumpTo({center:eu,zoom:16,pitch:45})};
+
 function escolher(nome,p){
   atual=-1;$('prox').hidden=true;
   if(salvando!==null){
@@ -179,9 +226,9 @@ function escolher(nome,p){
     gravar('lugares',lugares);salvando=null;
   }
   recentes=[{nome,p},...recentes.filter(r=>r.nome!==nome)].slice(0,4);gravar('recentes',recentes);
-  $('q').value='';inicio();ir(p);
+  $('q').value='';inicio();previa(p);
 }
-function parar(){$('prox').hidden=true;pedido++;destino=rota=null;fim.remove();desenhar();info('');tela(false);inicio()}
+function parar(){limpaPrevia();$('prox').hidden=true;pedido++;destino=rota=null;fim.remove();desenhar();info('');tela(false);inicio()}
 $('sair').onclick=parar;
 $('outro').onclick=()=>{parar();painelBusca(true)};
 $('abrir').onclick=()=>painelBusca(true);
@@ -199,6 +246,17 @@ $('centro').onclick=()=>{seguir=true;$('centro').hidden=true;eu&&map.jumpTo({cen
 inicio();tela(false);
 
 let paradas=[],atual=-1,ocupado=false,lote=0;
+let campos=[];
+function novoCampo(foco){
+  if(campos.length>=60)return;
+  const caixa=document.createElement('div'),i=document.createElement('input');
+  caixa.className='campo';i.placeholder='Rua, número, cidade';i.enterKeyHint='next';
+  i.onkeydown=e=>{if(e.key==='Enter')novoCampo(true)};
+  caixa.append(i,botao('✕','',()=>{if(campos.length>1){campos=campos.filter(c=>c!==i);caixa.remove()}else i.value=''}));
+  campos.push(i);$('campos').append(caixa);if(foco)i.focus();
+}
+$('mais').onclick=()=>novoCampo(true);
+novoCampo(false);
 function ordenar(origem,lista,longe){
   const resto=[...lista],ordem=[];let de=origem;
   while(resto.length){
@@ -216,7 +274,7 @@ function seguirPara(i){atual=i;$('lado').hidden=true;ir(paradas[i].p);$('prox').
 async function calcular(longe){
   if(ocupado)return;
   if(!eu){$('status').textContent='Esperando o GPS';return}
-  const linhas=$('varios').value.split('\n').map(t=>t.trim()).filter(Boolean).slice(0,60);
+  const linhas=campos.map(i=>i.value.trim()).filter(Boolean).slice(0,60);
   if(!linhas.length)return;
   ocupado=true;const n=++lote,achados=[],falhas=[];
   for(let i=0;i<linhas.length&&n===lote;i++){
@@ -235,7 +293,7 @@ $('multi').onclick=()=>$('lado').hidden=false;
 $('xlado').onclick=()=>$('lado').hidden=true;
 $('perto').onclick=()=>calcular(false);
 $('longe').onclick=()=>calcular(true);
-$('limpar').onclick=()=>{lote++;ocupado=false;paradas=[];atual=-1;$('varios').value=$('status').textContent='';$('prox').hidden=true;mostrar()};
+$('limpar').onclick=()=>{lote++;ocupado=false;paradas=[];atual=-1;campos=[];$('campos').innerHTML='';novoCampo(false);$('status').textContent='';$('prox').hidden=true;mostrar()};
 $('prox').onclick=()=>{
   if(paradas[atual])paradas[atual].feito=true;mostrar();
   const i=paradas.findIndex(x=>!x.feito);
